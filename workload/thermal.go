@@ -9,10 +9,16 @@ import (
 	"strings"
 )
 
+type coreInput struct {
+	file string
+	key  string
+}
+
 type thermalSource struct {
 	dir         string
-	coreInputs  []string
+	coreInputs  []coreInput
 	singleInput string
+	singleKey   string
 }
 
 // resolveTempSource picks the most informative thermal source available,
@@ -38,11 +44,24 @@ func scanHwmon(rootSys string) (*thermalSource, error) {
 	type rule struct {
 		name   string
 		accept func(label string) bool
+		keyOf  func(label string) string
 	}
 	rules := []rule{
-		{"coretemp", func(l string) bool { return strings.HasPrefix(l, "Core ") }},
-		{"zenpower", func(l string) bool { return l == "Tdie" || strings.HasPrefix(l, "Tccd") }},
-		{"k10temp", func(l string) bool { return l == "Tdie" || strings.HasPrefix(l, "Tccd") }},
+		{
+			name:   "coretemp",
+			accept: func(l string) bool { return strings.HasPrefix(l, "Core ") },
+			keyOf:  func(l string) string { return strings.TrimPrefix(l, "Core ") },
+		},
+		{
+			name:   "zenpower",
+			accept: func(l string) bool { return l == "Tdie" || strings.HasPrefix(l, "Tccd") },
+			keyOf:  func(l string) string { return l },
+		},
+		{
+			name:   "k10temp",
+			accept: func(l string) bool { return l == "Tdie" || strings.HasPrefix(l, "Tccd") },
+			keyOf:  func(l string) string { return l },
+		},
 	}
 	hwmonRoot := filepath.Join(rootSys, "class", "hwmon")
 	entries, _ := os.ReadDir(hwmonRoot)
@@ -55,7 +74,7 @@ func scanHwmon(rootSys string) (*thermalSource, error) {
 			if name != r.name {
 				continue
 			}
-			cores := selectLabeledInputs(dir, r.accept)
+			cores := selectLabeledInputs(dir, r.accept, r.keyOf)
 			if len(cores) == 0 {
 				continue
 			}
@@ -80,7 +99,7 @@ func scanThermalZones(rootSys string) (*thermalSource, error) {
 			if ztype != preferType {
 				continue
 			}
-			return &thermalSource{dir: dir, singleInput: "temp"}, nil
+			return &thermalSource{dir: dir, singleInput: "temp", singleKey: ztype}, nil
 		}
 	}
 	return nil, nil
@@ -88,14 +107,14 @@ func scanThermalZones(rootSys string) (*thermalSource, error) {
 
 // selectLabeledInputs always rejects the Tctl label: on some Ryzen chips
 // it carries a +20°C offset that would silently inflate emitted temps.
-func selectLabeledInputs(dir string, accept func(label string) bool) []string {
+func selectLabeledInputs(dir string, accept func(label string) bool, keyOf func(label string) string) []coreInput {
 	files, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
 	}
 	type pair struct {
 		idx   int
-		input string
+		input coreInput
 	}
 	var picked []pair
 	for _, f := range files {
@@ -119,10 +138,10 @@ func selectLabeledInputs(dir string, accept func(label string) bool) []string {
 		if _, err := os.Stat(filepath.Join(dir, input)); err != nil {
 			continue
 		}
-		picked = append(picked, pair{idx, input})
+		picked = append(picked, pair{idx, coreInput{file: input, key: keyOf(label)}})
 	}
 	slices.SortFunc(picked, func(a, b pair) int { return a.idx - b.idx })
-	out := make([]string, 0, len(picked))
+	out := make([]coreInput, 0, len(picked))
 	for _, p := range picked {
 		out = append(out, p.input)
 	}
@@ -133,17 +152,20 @@ func sampleThermal(src *thermalSource) map[string]any {
 	if src == nil {
 		return map[string]any{}
 	}
+	perCore := map[string]any{}
 	var temps []float64
 	switch {
 	case len(src.coreInputs) > 0:
-		for _, input := range src.coreInputs {
-			if v, ok := readMilliC(filepath.Join(src.dir, input)); ok {
+		for _, ci := range src.coreInputs {
+			if v, ok := readMilliC(filepath.Join(src.dir, ci.file)); ok {
 				temps = append(temps, v)
+				perCore[ci.key] = round2(v)
 			}
 		}
 	case src.singleInput != "":
 		if v, ok := readMilliC(filepath.Join(src.dir, src.singleInput)); ok {
 			temps = append(temps, v)
+			perCore[src.singleKey] = round2(v)
 		}
 	}
 	if len(temps) == 0 {
@@ -152,7 +174,7 @@ func sampleThermal(src *thermalSource) map[string]any {
 	return map[string]any{
 		"cpu_temp_max_c":      round2(slices.Max(temps)),
 		"cpu_temp_avg_c":      round2(meanFloat(temps)),
-		"cpu_temp_per_core_c": floatsRound2ToAny(temps),
+		"cpu_temp_per_core_c": perCore,
 	}
 }
 

@@ -93,6 +93,16 @@ func TestTempSourceResolution(t *testing.T) {
 		if len(src.coreInputs) != 4 {
 			t.Errorf("expected 4 core inputs, got %d (%v)", len(src.coreInputs), src.coreInputs)
 		}
+		// Pin Intel keying: "Core N" labels become bare integer-string keys.
+		wantKeys := []string{"0", "1", "2", "3"}
+		for i, ci := range src.coreInputs {
+			if i >= len(wantKeys) {
+				break
+			}
+			if ci.key != wantKeys[i] {
+				t.Errorf("coreInputs[%d].key = %q, want %q", i, ci.key, wantKeys[i])
+			}
+		}
 	})
 
 	t.Run("zenpower beats k10temp when both present", func(t *testing.T) {
@@ -119,6 +129,16 @@ func TestTempSourceResolution(t *testing.T) {
 		if len(src.coreInputs) != 3 { // Tdie + 2× Tccd
 			t.Errorf("expected 3 inputs from zenpower, got %d (%v)", len(src.coreInputs), src.coreInputs)
 		}
+		// Pin AMD keying: zenpower labels are preserved verbatim.
+		wantKeys := []string{"Tdie", "Tccd1", "Tccd2"}
+		for i, ci := range src.coreInputs {
+			if i >= len(wantKeys) {
+				break
+			}
+			if ci.key != wantKeys[i] {
+				t.Errorf("coreInputs[%d].key = %q, want %q", i, ci.key, wantKeys[i])
+			}
+		}
 	})
 
 	t.Run("k10temp falls back when zenpower absent", func(t *testing.T) {
@@ -132,8 +152,8 @@ func TestTempSourceResolution(t *testing.T) {
 		if err != nil || src == nil {
 			t.Fatalf("expected k10temp source, got src=%v err=%v", src, err)
 		}
-		if len(src.coreInputs) != 1 || src.coreInputs[0] != "temp1_input" {
-			t.Errorf("expected only temp1_input (Tdie), got %v", src.coreInputs)
+		if len(src.coreInputs) != 1 || src.coreInputs[0].file != "temp1_input" || src.coreInputs[0].key != "Tdie" {
+			t.Errorf("expected only temp1_input keyed Tdie, got %+v", src.coreInputs)
 		}
 	})
 
@@ -149,8 +169,8 @@ func TestTempSourceResolution(t *testing.T) {
 		if err != nil || src == nil {
 			t.Fatalf("expected k10temp source, got src=%v err=%v", src, err)
 		}
-		if len(src.coreInputs) != 1 || src.coreInputs[0] != "temp2_input" {
-			t.Errorf("expected only temp2_input (Tdie), got %v", src.coreInputs)
+		if len(src.coreInputs) != 1 || src.coreInputs[0].file != "temp2_input" || src.coreInputs[0].key != "Tdie" {
+			t.Errorf("expected only temp2_input keyed Tdie, got %+v", src.coreInputs)
 		}
 	})
 
@@ -165,6 +185,9 @@ func TestTempSourceResolution(t *testing.T) {
 		}
 		if src.singleInput != "temp" {
 			t.Errorf("expected singleInput=temp, got %q", src.singleInput)
+		}
+		if src.singleKey != "cpu_thermal" {
+			t.Errorf("expected singleKey=cpu_thermal, got %q", src.singleKey)
 		}
 	})
 
@@ -207,6 +230,83 @@ func TestTempSourceMissing(t *testing.T) {
 			t.Errorf("key %q must be omitted when no source resolved", key)
 		}
 	}
+}
+
+// TestThermalEmittedShape pins the per-core schema contract: cpu_temp_per_core_c
+// is a map[string]any (object), not an array, and keys reflect hardware semantics
+// (Intel: index strings; AMD: sensor labels; thermal_zone: zone type).
+func TestThermalEmittedShape(t *testing.T) {
+	t.Run("Intel coretemp emits index-keyed object", func(t *testing.T) {
+		root := buildFakeSys(t,
+			[]fakeHwmon{{name: "coretemp", files: coretempFiles(60000, []int64{55000, 58000, 61000, 57000})}},
+			nil,
+		)
+		src, err := resolveTempSource(root)
+		if err != nil || src == nil {
+			t.Fatalf("resolveTempSource: src=%v err=%v", src, err)
+		}
+		out := sampleThermal(src)
+		perCore, ok := out["cpu_temp_per_core_c"].(map[string]any)
+		if !ok {
+			t.Fatalf("cpu_temp_per_core_c is %T, want map[string]any", out["cpu_temp_per_core_c"])
+		}
+		want := map[string]any{"0": 55.0, "1": 58.0, "2": 61.0, "3": 57.0}
+		for k, v := range want {
+			if perCore[k] != v {
+				t.Errorf("perCore[%q] = %v, want %v", k, perCore[k], v)
+			}
+		}
+		if len(perCore) != len(want) {
+			t.Errorf("perCore has %d keys (%v), want %d", len(perCore), perCore, len(want))
+		}
+	})
+
+	t.Run("AMD zenpower emits label-keyed object", func(t *testing.T) {
+		root := buildFakeSys(t,
+			[]fakeHwmon{{name: "zenpower", files: map[string]string{
+				"temp1_label": "Tdie", "temp1_input": "55000",
+				"temp2_label": "Tccd1", "temp2_input": "58000",
+				"temp3_label": "Tccd2", "temp3_input": "60000",
+			}}},
+			nil,
+		)
+		src, err := resolveTempSource(root)
+		if err != nil || src == nil {
+			t.Fatalf("resolveTempSource: src=%v err=%v", src, err)
+		}
+		out := sampleThermal(src)
+		perCore, ok := out["cpu_temp_per_core_c"].(map[string]any)
+		if !ok {
+			t.Fatalf("cpu_temp_per_core_c is %T, want map[string]any", out["cpu_temp_per_core_c"])
+		}
+		want := map[string]any{"Tdie": 55.0, "Tccd1": 58.0, "Tccd2": 60.0}
+		for k, v := range want {
+			if perCore[k] != v {
+				t.Errorf("perCore[%q] = %v, want %v", k, perCore[k], v)
+			}
+		}
+		if len(perCore) != len(want) {
+			t.Errorf("perCore has %d keys (%v), want %d", len(perCore), perCore, len(want))
+		}
+	})
+
+	t.Run("thermal_zone emits zone-type-keyed single entry", func(t *testing.T) {
+		root := buildFakeSys(t, nil, []fakeZone{
+			{dirName: "thermal_zone0", zType: "cpu_thermal", temp: 48000},
+		})
+		src, err := resolveTempSource(root)
+		if err != nil || src == nil {
+			t.Fatalf("resolveTempSource: src=%v err=%v", src, err)
+		}
+		out := sampleThermal(src)
+		perCore, ok := out["cpu_temp_per_core_c"].(map[string]any)
+		if !ok {
+			t.Fatalf("cpu_temp_per_core_c is %T, want map[string]any", out["cpu_temp_per_core_c"])
+		}
+		if perCore["cpu_thermal"] != 48.0 || len(perCore) != 1 {
+			t.Errorf("expected {cpu_thermal: 48.0}, got %v", perCore)
+		}
+	})
 }
 
 func filepathHasSuffix(path, suffix string) bool {

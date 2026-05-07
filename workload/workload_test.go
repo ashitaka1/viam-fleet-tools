@@ -60,8 +60,8 @@ func TestReadingsShapesMarshalToProtobuf(t *testing.T) {
 		"cpu_pct_avg":         12.5,         // float64 scalar
 		"uptime_sec":          uint64(3600), // uint64 scalar
 		"timestamp":           "2026-04-28T00:00:00Z",
-		"cpu_pct_per_core":    floatsRound2ToAny([]float64{1.1, 2.2, 3.3}),
-		"cpu_temp_per_core_c": floatsRound2ToAny([]float64{45, 46, 47}),
+		"cpu_pct_per_core":    map[string]any{"0": 1.1, "1": 2.2, "2": 3.3},
+		"cpu_temp_per_core_c": map[string]any{"0": 45.0, "1": 46.0, "2": 47.0},
 		"disk_read_mbps":      map[string]any{"nvme0n1": 1.5, "loop0": 0.0},
 		"net_rx_mbps":         map[string]any{"eno1": 0.01},
 		"top_procs_by_cpu": []any{

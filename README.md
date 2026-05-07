@@ -35,9 +35,11 @@ sources.
 
 | Key | Type | Notes |
 |-----|------|-------|
-| `cpu_pct_avg`, `cpu_pct_max_core`, `cpu_pct_per_core` | float / []float | |
+| `cpu_pct_avg`, `cpu_pct_max_core` | float | |
+| `cpu_pct_per_core` | map[string]float | Keyed by core index (`"0"`..`"N-1"`) so each core renders as its own dashboard time-series line. |
 | `cpu_freq_mhz_avg`, `cpu_freq_mhz_max` | float | |
-| `cpu_temp_max_c`, `cpu_temp_avg_c`, `cpu_temp_per_core_c` | float / []float | Source priority: `coretemp > zenpower > k10temp > thermal_zone(cpu_thermal) > thermal_zone(x86_pkg_temp)`. AMD `Tctl` is excluded (carries +20°C offset). |
+| `cpu_temp_max_c`, `cpu_temp_avg_c` | float | |
+| `cpu_temp_per_core_c` | map[string]float | Keys are hardware-natural — Intel coretemp uses core indices (`"0"`..`"N-1"`); AMD k10temp/zenpower uses sensor labels (`"Tdie"`, `"Tccd1"`, ...); thermal_zone fallback uses the zone type (`"cpu_thermal"` or `"x86_pkg_temp"`). Source priority: `coretemp > zenpower > k10temp > thermal_zone(cpu_thermal) > thermal_zone(x86_pkg_temp)`. AMD `Tctl` is excluded (carries +20°C offset). |
 | `mem_used_mb`, `mem_available_mb`, `mem_total_mb` | int | |
 | `swap_used_mb`, `swap_in_mb_per_sec`, `swap_out_mb_per_sec` | float | |
 | `disk_read_mbps`, `disk_write_mbps`, `disk_read_iops`, `disk_write_iops`, `disk_util_pct` | map[string]float | per device |
