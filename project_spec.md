@@ -130,7 +130,7 @@ Vertical-slice build order:
 |---|---|---|
 | **CPU** | `cpu_pct_avg` | Overall utilization |
 | | `cpu_pct_max_core` | Single-thread bottleneck signal |
-| | `cpu_pct_per_core` | Per-core array |
+| | `cpu_pct_per_core` | Per-core object keyed by core index (`"0"`..`"N-1"`) — object form (not array) so each core renders as its own series on Viam dashboard time-series charts |
 | | `cpu_freq_mhz_avg` | Turbo/throttle visibility |
 | | `cpu_freq_mhz_max` | Peak among cores |
 | | `load_avg_1`, `load_avg_5`, `load_avg_15` | Classic Linux signals |
@@ -146,7 +146,7 @@ Vertical-slice build order:
 | **Power** | `pkg_watts` | Intel RAPL or AMD energy interfaces |
 | **Thermal** | `cpu_temp_max_c` | Hottest core (throttling-proximity signal) |
 | | `cpu_temp_avg_c` | Mean across cores (cooling-adequacy / trend signal) |
-| | `cpu_temp_per_core_c` | Per-core array (hotspot detection, multi-package visibility) |
+| | `cpu_temp_per_core_c` | Per-core object; keys are hardware-natural — Intel coretemp uses core indices (`"0"`..`"N-1"`); AMD k10temp/zenpower uses sensor labels (`"Tdie"`, `"Tccd1"`, ...) since indices don't map cleanly to physical cores. Object form (not array) so each entry renders as its own dashboard series. |
 | **GPU** (when present) | `gpu_util_pct`, `gpu_mem_mb`, `gpu_watts` | Via `nvidia-smi` |
 | **Processes** | `top_procs_by_cpu` | List of `{pid, name, cpu_pct, mem_mb}` (configurable N) |
 | | `top_procs_by_mem` | Same shape, top by memory |
