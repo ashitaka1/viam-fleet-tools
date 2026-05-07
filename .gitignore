@@ -1,7 +1,6 @@
 viam-cli-data.json
 .claude/
 /module
-/cli
 /fleet-tools
 # This .gitignore file is based on the Go.gitignore from GitHub:
 # https://github.com/github/gitignore/blob/main/Go.gitignore
