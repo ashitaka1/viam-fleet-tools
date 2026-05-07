@@ -4,9 +4,9 @@ This file provides project-specific guidance to Claude Code (claude.ai/code) for
 
 ## Current Status
 
-Project phase: **Setup** — `project_spec.md` rewritten for the new architecture, no code yet. Next: Milestone 1 (the `workload` sensor).
+Project phase: **Active** — Milestone 1 (`workload` sensor) shipped to main and deployed across multiple machines, including stress-test validation on an IPC. Next: Milestone 2 (`baseline` sensor scaffold).
 
-Note: the local directory is still named `lab-telemetry` for historical reasons; the project is now `viam-fleet-tools` and will be renamed locally on the next session restart.
+A pending follow-up on `workload` flips per-core fields (`cpu_pct_per_core`, `cpu_temp_per_core_c`) from arrays to keyed objects so they render as separate dashboard time-series. Spec already reflects this; implementation has not landed yet.
 
 ## About This Project
 

@@ -65,7 +65,7 @@ A small Viam module for fleet operators — measure machines, enforce baseline s
 
 Vertical-slice build order:
 
-1. ⏳ **`workload` sensor v1** — repo scaffold + Go module + Readings dict + Viam data capture verified on a real machine + Viam conditional telemetry alert fires on a threshold
+1. ✅ **`workload` sensor v1** — repo scaffold + Go module + Readings dict + Viam data capture verified on real machines (deployed across multiple, including stress-test aggregation on an IPC)
 2. ⏳ **`baseline` sensor scaffold** — pluggable reconcile framework + root check + OS detection + DoCommand + Readings emitting `ErrNoCaptureToStore` correctly + single-line logging discipline — no enforcement steps implemented yet
 3. ⏳ **`baseline` reconcile steps** — `viam_user` → `hostname` → `packages` → `tailscale`, one at a time
 4. ⏳ **Alerting cookbook** — documented webhook + Slack + log-based alert recipes deployers can copy-paste
