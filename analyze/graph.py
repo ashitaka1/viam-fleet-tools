@@ -6,14 +6,16 @@ data service for the corresponding workload-sensor readings within the run
 window, buckets them, and saves a PNG with two stacked panels (CPU% on top,
 temperature on bottom) and translucent shaded regions marking each phase.
 
-Auth:
-  Required env vars: `VIAM_API_KEY`, `VIAM_API_KEY_ID`. Create them at
-  app.viam.com under Organization → API keys. The `viam` CLI's browser-flow
-  login token is *not* the same — the SDK wants an org-level API key.
+Auth + identity (all env vars):
+  VIAM_API_KEY         org-level API key (create at app.viam.com, Organization → API keys)
+  VIAM_API_KEY_ID      the corresponding key ID
+  VIAM_PART_ID         the machine-part ID whose sensor data to query
+
+The `viam` CLI's browser-flow login token is *not* the same as an SDK API key.
 
 Usage:
-  analyze/graph.py timeline.json --machine testbed
-  analyze/graph.py /path/to/timeline.json --machine lab-sander --bucket 5s --agg mean
+  analyze/graph.py timeline.json
+  analyze/graph.py /path/to/timeline.json --bucket 5s --agg mean --out run-1.png
 """
 from __future__ import annotations
 
@@ -30,19 +32,8 @@ import matplotlib as mpl
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
 import pandas as pd
-from google.protobuf.timestamp_pb2 import Timestamp
 from viam.app.viam_client import ViamClient
-from viam.proto.app.data import CaptureInterval, Filter
-from viam.rpc.dial import Credentials, DialOptions
-
-
-@dataclass
-class MachineInfo:
-    machine_id: str
-    location_id: str
-    organization_id: str
-    part_id: str
-    part_name: str
+from viam.utils import create_filter
 
 
 @dataclass
@@ -58,8 +49,6 @@ def parse_args() -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument("timeline", type=Path, help="Path to timeline.json")
-    p.add_argument("--machine", required=True,
-                   help="Machine role or key from viam-cli-data.json")
     p.add_argument("--bucket", default="10s",
                    help="Resample bucket size (pandas offset alias). Default: 10s")
     p.add_argument("--agg", default="max",
@@ -72,43 +61,17 @@ def parse_args() -> argparse.Namespace:
                    help="Which timestamp to plot against. Default: time_received")
     p.add_argument("--out", type=Path, default=Path("workload-graph.png"),
                    help="Output PNG path. Default: workload-graph.png")
-    p.add_argument("--viam-cli-data", type=Path, default=Path("viam-cli-data.json"),
-                   help="Path to viam-cli-data.json. Default: ./viam-cli-data.json")
     return p.parse_args()
 
 
-def require_env(name: str) -> str:
+def require_env(name: str, *, hint: str = "") -> str:
     val = os.environ.get(name)
     if not val:
-        raise SystemExit(
-            f"missing required env var {name}.\n"
-            f"create one at app.viam.com (Organization → API keys), then export "
-            f"VIAM_API_KEY and VIAM_API_KEY_ID. note: `viam login` (browser flow) "
-            f"is not the same as an SDK API key."
-        )
+        msg = f"missing required env var {name}."
+        if hint:
+            msg += f" {hint}"
+        raise SystemExit(msg)
     return val
-
-
-def resolve_machine(viam_cli_data: Path, name: str) -> MachineInfo:
-    data = json.loads(viam_cli_data.read_text())
-    machines = data.get("machines", {})
-    roles = data.get("roles", {})
-
-    machine_key = roles.get(name, name)
-    if machine_key not in machines:
-        raise SystemExit(
-            f"machine/role '{name}' not found in {viam_cli_data}.\n"
-            f"  roles:    {sorted(roles.keys())}\n"
-            f"  machines: {sorted(machines.keys())}"
-        )
-    m = machines[machine_key]
-    return MachineInfo(
-        machine_id=m["machine_id"],
-        location_id=m["location_id"],
-        organization_id=m["organization_id"],
-        part_id=m["part_id"],
-        part_name=m["part_name"],
-    )
 
 
 def parse_iso(s: str) -> datetime:
@@ -134,64 +97,39 @@ def load_timeline(path: Path) -> tuple[datetime, datetime, list[Phase]]:
 async def fetch_readings(
     client: ViamClient,
     *,
-    machine: MachineInfo,
+    part_id: str,
     component_name: str,
     started_at: datetime,
     finished_at: datetime,
 ) -> list:
     """Query Viam's data service for sensor readings in the run window.
 
-    Paginates internally until the service stops returning rows.
-    """
-    start_ts = Timestamp(); start_ts.FromDatetime(started_at.astimezone(timezone.utc))
-    end_ts = Timestamp(); end_ts.FromDatetime(finished_at.astimezone(timezone.utc))
+    Paginates internally until the service stops returning rows. Returns a
+    list of `DataClient.TabularData` instances (each carries `.data`,
+    `.time_received`, `.time_requested`).
 
-    filt = Filter(
+    `part_id` alone scopes to one machine; the API key in env is already
+    org-scoped, so additional organization/location filtering is redundant.
+    """
+    filt = create_filter(
         component_name=component_name,
         component_type="rdk:component:sensor",
         method="Readings",
-        organization_ids=[machine.organization_id],
-        location_ids=[machine.location_id],
-        part_id=machine.part_id,
-        interval=CaptureInterval(start=start_ts, end=end_ts),
+        part_id=part_id,
+        start_time=started_at.astimezone(timezone.utc),
+        end_time=finished_at.astimezone(timezone.utc),
     )
 
-    data_client = client.data_client
     rows: list = []
     last = None
     while True:
-        chunk, _, last = await data_client.tabular_data_by_filter(
-            filter=filt, last=last, count_only=False,
+        chunk, _, last = await client.data_client.tabular_data_by_filter(
+            filter=filt, last=last,
         )
         if not chunk:
             break
         rows.extend(chunk)
-        if last is None:
-            break
     return rows
-
-
-def _row_field(row, name: str):
-    """Pull a field from a TabularData row, tolerating attribute or dict access."""
-    if hasattr(row, name):
-        return getattr(row, name)
-    if isinstance(row, dict):
-        return row.get(name)
-    return None
-
-
-def _row_readings(row) -> dict:
-    data = _row_field(row, "data")
-    if data is None:
-        return {}
-    # TabularData rows may expose .data as either a Struct-like with .readings
-    # or as a plain dict; getattr handles both without attribute-typing pain.
-    readings = getattr(data, "readings", None)
-    if readings is not None:
-        return readings or {}
-    if isinstance(data, dict):
-        return data.get("readings") or {}
-    return {}
 
 
 def rows_to_frames(rows: list, time_field: str) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -205,13 +143,10 @@ def rows_to_frames(rows: list, time_field: str) -> tuple[pd.DataFrame, pd.DataFr
     temp_records: list[dict] = []
 
     for row in rows:
-        ts = _row_field(row, time_field)
-        if ts is None:
-            continue
-        if isinstance(ts, datetime) and ts.tzinfo is None:
+        ts: datetime = getattr(row, time_field)
+        if ts.tzinfo is None:
             ts = ts.replace(tzinfo=timezone.utc)
-
-        readings = _row_readings(row)
+        readings = row.data.get("readings") or {}
         per_cpu = readings.get("cpu_pct_per_core") or {}
         per_temp = readings.get("cpu_temp_per_core_c") or {}
         if per_cpu:
@@ -327,38 +262,36 @@ async def main_async(args: argparse.Namespace) -> int:
     if not args.timeline.exists():
         raise SystemExit(f"timeline not found: {args.timeline}")
 
-    api_key = require_env("VIAM_API_KEY")
-    api_key_id = require_env("VIAM_API_KEY_ID")
+    auth_hint = (
+        "create one at app.viam.com (Organization → API keys), then export "
+        "VIAM_API_KEY, VIAM_API_KEY_ID, and VIAM_PART_ID. "
+        "note: `viam login` (browser flow) is not the same as an SDK API key."
+    )
+    require_env("VIAM_API_KEY", hint=auth_hint)
+    require_env("VIAM_API_KEY_ID", hint=auth_hint)
+    part_id = require_env("VIAM_PART_ID", hint=auth_hint)
 
-    machine = resolve_machine(args.viam_cli_data, args.machine)
     started_at, finished_at, phases = load_timeline(args.timeline)
 
     print(
-        f"machine={machine.part_name} part_id={machine.part_id}\n"
+        f"part_id={part_id}\n"
         f"window: {started_at.isoformat()} → {finished_at.isoformat()} ({len(phases)} phases)",
         file=sys.stderr,
     )
 
-    dial_options = DialOptions(
-        auth_entity=api_key_id,
-        credentials=Credentials(type="api-key", payload=api_key),
-    )
-    client = await ViamClient.create_from_dial_options(dial_options)
-    try:
+    async with await ViamClient.create_from_env_vars() as client:
         rows = await fetch_readings(
             client,
-            machine=machine,
+            part_id=part_id,
             component_name=args.component_name,
             started_at=started_at,
             finished_at=finished_at,
         )
-    finally:
-        client.close()
 
     print(f"fetched {len(rows)} readings", file=sys.stderr)
     if not rows:
         raise SystemExit(
-            "no readings in run window — wrong machine, wrong component name, "
+            "no readings in run window — wrong part_id, wrong component name, "
             "wrong --time-field, or data capture not enabled on the sensor?"
         )
 
@@ -375,7 +308,7 @@ async def main_async(args: argparse.Namespace) -> int:
     render(
         cpu_b, temp_b, phases,
         out=args.out,
-        title_suffix=f"{machine.part_name} • {args.bucket} {args.agg} buckets",
+        title_suffix=f"{args.bucket} {args.agg} buckets",
     )
     return 0
 

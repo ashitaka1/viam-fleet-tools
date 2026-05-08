@@ -15,23 +15,27 @@ the browser-flow token from `viam login`. Create one at:
 
 Save the resulting `key_id` and `key`.
 
-### 2. Export env vars
-
-```bash
-export VIAM_API_KEY_ID=<key_id>
-export VIAM_API_KEY=<key>
-```
-
-(Convenience wrapper that reads `viam-cli-data.json` and exports the right
-vars per role is planned; for now, export by hand.)
-
-### 3. Install Python dependencies
+### 2. Install Python dependencies
 
 ```bash
 python3 -m venv analyze/venv
 source analyze/venv/bin/activate
 pip install -r analyze/requirements.txt
 ```
+
+## Per-run setup: export env vars
+
+`graph.py` takes auth and machine identity entirely through env vars. Export
+them before running:
+
+```bash
+export VIAM_API_KEY=<key>
+export VIAM_API_KEY_ID=<key_id>
+export VIAM_PART_ID=<part_id_of_machine_to_query>
+```
+
+A convenience wrapper that reads `viam-cli-data.json` and exports the correct
+trio per role (`testbed`, `lab sander`, …) is planned; for now, export by hand.
 
 ## graph.py — per-core CPU% and temperature time-series
 
@@ -40,19 +44,17 @@ Reads a `timeline.json` (from the stress-test orchestrator at
 run window, buckets them, and renders a two-panel PNG with phase callouts.
 
 ```bash
-analyze/graph.py timeline.json --machine testbed
-analyze/graph.py /path/to/timeline.json --machine lab-sander --bucket 5s --agg mean --out run-1.png
+analyze/graph.py timeline.json
+analyze/graph.py /path/to/timeline.json --bucket 5s --agg mean --out run-1.png
 ```
 
 | Flag | Default | Notes |
 |------|---------|-------|
-| `--machine` | (required) | Role label or machine key from `viam-cli-data.json` |
 | `--bucket` | `10s` | pandas offset alias for resampling; buckets are clipped at phase boundaries |
 | `--agg` | `max` | `max`/`mean`/`min`/`median` within each bucket |
 | `--component-name` | `workload-monitor` | Resource name in machine config |
 | `--time-field` | `time_received` | Or `time_requested` for sensor wall-clock |
 | `--out` | `workload-graph.png` | Output PNG path |
-| `--viam-cli-data` | `./viam-cli-data.json` | Path to the local CLI-data file |
 
 The chart shows two stacked panels sharing a time axis: per-core CPU% on top,
 per-core temperature on bottom. Lines are colored by core index (viridis when
