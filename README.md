@@ -54,3 +54,9 @@ sources.
 ## Platforms
 
 `linux/amd64`, `linux/arm64`.
+
+## Analysis tooling
+
+The repo also hosts Python CLI tools for analyzing workload-sensor data
+captured by Viam's data manager. See [`analyze/README.md`](analyze/README.md)
+for usage. Runs on operator workstations (not on Viam machines).

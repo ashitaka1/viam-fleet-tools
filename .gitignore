@@ -2,6 +2,14 @@ viam-cli-data.json
 .claude/
 /module
 /fleet-tools
+
+# Python (analyze/)
+__pycache__/
+*.pyc
+.venv/
+venv/
+analyze/venv/
+*.egg-info/
 # This .gitignore file is based on the Go.gitignore from GitHub:
 # https://github.com/github/gitignore/blob/main/Go.gitignore
 #

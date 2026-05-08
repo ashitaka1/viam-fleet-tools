@@ -4,9 +4,9 @@ This file provides project-specific guidance to Claude Code (claude.ai/code) for
 
 ## Current Status
 
-Project phase: **Active** — Milestone 1 (`workload` sensor) shipped to main and deployed across multiple machines, including stress-test validation on an IPC. Next: Milestone 2 (`baseline` sensor scaffold).
+Project phase: **Active** — Milestone 1 (`workload` sensor) shipped to main, deployed across multiple machines, and tagged 0.0.2 (per-core fields keyed by index/label, not arrays). Next: Milestone 2 (`baseline` sensor scaffold).
 
-A pending follow-up on `workload` flips per-core fields (`cpu_pct_per_core`, `cpu_temp_per_core_c`) from arrays to keyed objects so they render as separate dashboard time-series. Spec already reflects this; implementation has not landed yet.
+The repo also hosts analysis tooling for workload-sensor data (Python, under `analyze/`). Language split is intentional: Go for the module binary, Python for the analysis CLI.
 
 ## About This Project
 
