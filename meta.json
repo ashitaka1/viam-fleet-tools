@@ -3,7 +3,7 @@
   "module_id": "avery:fleet-tools",
   "visibility": "public",
   "url": "https://github.com/ashitaka1/viam-fleet-tools",
-  "description": "Fleet operator toolkit for Viam machines. Sensors for measuring system load (workload) and enforcing baseline machine state (baseline). Linux amd64/arm64.",
+  "description": "Fleet operator toolkit for Viam machines. Sensors for measuring system load (workload) and enforcing baseline machine state (baseline), plus a generic service (stress) for driving stress-ng load phases on demand. Linux amd64/arm64.",
   "applications": null,
   "markdown_link": "README.md",
   "entrypoint": "bin/fleet-tools",
@@ -12,6 +12,14 @@
     {
       "api": "rdk:component:sensor",
       "model": "avery:fleet-tools:workload"
+    },
+    {
+      "api": "rdk:service:generic",
+      "model": "avery:fleet-tools:stress"
+    },
+    {
+      "api": "rdk:service:generic",
+      "model": "avery:fleet-tools:stress-thermal-soak"
     }
   ],
   "build": {
