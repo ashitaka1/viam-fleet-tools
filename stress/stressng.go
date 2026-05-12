@@ -43,9 +43,30 @@ func parseBogoOps(stderr string) map[string]BogoOpsEntry {
 	return out
 }
 
+// runAndParse is the canonical "run stress-ng for a phase" helper.
+// Returns the exit code, parsed bogo-ops map, and a diagnostic string that
+// is non-empty only when the run succeeded (rc == 0) but bogo-ops parsing
+// produced nothing — almost always a stress-ng output-format drift. Phase
+// functions stash the diagnostic in PhaseRecord.Params under the key
+// "_raw_stress_ng_output" so a future regression surfaces in the timeline
+// without needing to redeploy a debug build.
+func runAndParse(ctx context.Context, cmd []string, dryRun bool) (int, map[string]BogoOpsEntry, string) {
+	rc, output, _ := runStressNG(ctx, cmd, dryRun)
+	bogo := parseBogoOps(output)
+	if rc == 0 && !dryRun && len(bogo) == 0 {
+		return rc, bogo, output
+	}
+	return rc, bogo, ""
+}
+
 // runStressNG runs the binary synchronously (it self-terminates via its own
-// --timeout flag) and returns its exit code and stderr text. ctx cancellation
-// kills the process so DoCommand("stop") interrupts mid-phase.
+// --timeout flag) and returns its exit code plus the captured output for the
+// bogo-ops parser. ctx cancellation kills the process so DoCommand("stop")
+// interrupts mid-phase.
+//
+// stress-ng's --metrics-brief summary goes to stderr in older releases but
+// has moved to stdout in some newer ones; we capture both and feed the
+// combined stream to the parser so the regex finds the line either way.
 func runStressNG(ctx context.Context, cmd []string, dryRun bool) (int, string, error) {
 	if dryRun {
 		return 0, "", nil
@@ -54,8 +75,9 @@ func runStressNG(ctx context.Context, cmd []string, dryRun bool) (int, string, e
 		return 0, "", errors.New("empty stress-ng command")
 	}
 	c := exec.CommandContext(ctx, cmd[0], cmd[1:]...)
-	stderr := &strings.Builder{}
-	c.Stderr = stderr
+	var stdout, stderr strings.Builder
+	c.Stdout = &stdout
+	c.Stderr = &stderr
 	err := c.Run()
 	rc := 0
 	if err != nil {
@@ -65,5 +87,6 @@ func runStressNG(ctx context.Context, cmd []string, dryRun bool) (int, string, e
 			err = nil
 		}
 	}
-	return rc, stderr.String(), err
+	combined := stderr.String() + stdout.String()
+	return rc, combined, err
 }

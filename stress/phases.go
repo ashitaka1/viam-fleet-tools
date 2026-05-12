@@ -48,6 +48,26 @@ func idlePhase(ctx context.Context, name string, durationS float64) PhaseRecord 
 	}
 }
 
+// buildPhaseRecord wraps the run + parse + diagnostic-stash flow so every
+// phase function ends up with the same handling: stress-ng runs, output is
+// parsed for bogo-ops, and if the parser drew a blank on a clean run, the
+// raw stress-ng output is stashed in params for diagnosis without redeploy.
+func buildPhaseRecord(name string, cmd []string, params map[string]interface{}, start, end time.Time, rc int, bogo map[string]BogoOpsEntry, diag string) PhaseRecord {
+	params["rc"] = rc
+	if diag != "" {
+		params["_raw_stress_ng_output"] = diag
+	}
+	return PhaseRecord{
+		Name:        name,
+		StartedAt:   isoUTC(start),
+		FinishedAt:  isoUTC(end),
+		DurationS:   end.Sub(start).Seconds(),
+		Params:      params,
+		StressNGCmd: cmd,
+		BogoOps:     bogo,
+	}
+}
+
 func cpuPhase(ctx context.Context, bin string, workers int, durationS float64, dryRun bool) PhaseRecord {
 	cmd := []string{
 		bin,
@@ -57,21 +77,12 @@ func cpuPhase(ctx context.Context, bin string, workers int, durationS float64, d
 		"--timeout", stressNGTimeoutArg(durationS),
 	}
 	start := time.Now()
-	rc, stderr, _ := runStressNG(ctx, cmd, dryRun)
+	rc, bogo, diag := runAndParse(ctx, cmd, dryRun)
 	end := time.Now()
-	return PhaseRecord{
-		Name:       "cpu",
-		StartedAt:  isoUTC(start),
-		FinishedAt: isoUTC(end),
-		DurationS:  end.Sub(start).Seconds(),
-		Params: map[string]interface{}{
-			"workers": workers,
-			"method":  "matrixprod",
-			"rc":      rc,
-		},
-		StressNGCmd: cmd,
-		BogoOps:     parseBogoOps(stderr),
-	}
+	return buildPhaseRecord("cpu", cmd, map[string]interface{}{
+		"workers": workers,
+		"method":  "matrixprod",
+	}, start, end, rc, bogo, diag)
 }
 
 func memoryPhase(ctx context.Context, bin string, workers, bytesPerWorker int, durationS float64, dryRun bool) PhaseRecord {
@@ -84,21 +95,12 @@ func memoryPhase(ctx context.Context, bin string, workers, bytesPerWorker int, d
 		"--timeout", stressNGTimeoutArg(durationS),
 	}
 	start := time.Now()
-	rc, stderr, _ := runStressNG(ctx, cmd, dryRun)
+	rc, bogo, diag := runAndParse(ctx, cmd, dryRun)
 	end := time.Now()
-	return PhaseRecord{
-		Name:       "memory",
-		StartedAt:  isoUTC(start),
-		FinishedAt: isoUTC(end),
-		DurationS:  end.Sub(start).Seconds(),
-		Params: map[string]interface{}{
-			"workers":          workers,
-			"bytes_per_worker": bytesPerWorker,
-			"rc":               rc,
-		},
-		StressNGCmd: cmd,
-		BogoOps:     parseBogoOps(stderr),
-	}
+	return buildPhaseRecord("memory", cmd, map[string]interface{}{
+		"workers":          workers,
+		"bytes_per_worker": bytesPerWorker,
+	}, start, end, rc, bogo, diag)
 }
 
 func ioPhase(ctx context.Context, bin string, workers int, tempDir string, durationS float64, dryRun bool) PhaseRecord {
@@ -110,21 +112,12 @@ func ioPhase(ctx context.Context, bin string, workers int, tempDir string, durat
 		"--timeout", stressNGTimeoutArg(durationS),
 	}
 	start := time.Now()
-	rc, stderr, _ := runStressNG(ctx, cmd, dryRun)
+	rc, bogo, diag := runAndParse(ctx, cmd, dryRun)
 	end := time.Now()
-	return PhaseRecord{
-		Name:       "io",
-		StartedAt:  isoUTC(start),
-		FinishedAt: isoUTC(end),
-		DurationS:  end.Sub(start).Seconds(),
-		Params: map[string]interface{}{
-			"workers":  workers,
-			"temp_dir": tempDir,
-			"rc":       rc,
-		},
-		StressNGCmd: cmd,
-		BogoOps:     parseBogoOps(stderr),
-	}
+	return buildPhaseRecord("io", cmd, map[string]interface{}{
+		"workers":  workers,
+		"temp_dir": tempDir,
+	}, start, end, rc, bogo, diag)
 }
 
 func mixedPhase(ctx context.Context, bin string, workers, bytesPerWorker int, tempDir string, durationS float64, dryRun bool) PhaseRecord {
@@ -148,23 +141,14 @@ func mixedPhase(ctx context.Context, bin string, workers, bytesPerWorker int, te
 		"--timeout", stressNGTimeoutArg(durationS),
 	}
 	start := time.Now()
-	rc, stderr, _ := runStressNG(ctx, cmd, dryRun)
+	rc, bogo, diag := runAndParse(ctx, cmd, dryRun)
 	end := time.Now()
-	return PhaseRecord{
-		Name:       "mixed",
-		StartedAt:  isoUTC(start),
-		FinishedAt: isoUTC(end),
-		DurationS:  end.Sub(start).Seconds(),
-		Params: map[string]interface{}{
-			"cpu_workers":      half,
-			"vm_workers":       half,
-			"io_workers":       ioWorkers,
-			"bytes_per_worker": bytesPerWorker,
-			"rc":               rc,
-		},
-		StressNGCmd: cmd,
-		BogoOps:     parseBogoOps(stderr),
-	}
+	return buildPhaseRecord("mixed", cmd, map[string]interface{}{
+		"cpu_workers":      half,
+		"vm_workers":       half,
+		"io_workers":       ioWorkers,
+		"bytes_per_worker": bytesPerWorker,
+	}, start, end, rc, bogo, diag)
 }
 
 // soakPhase mirrors stress_test.py's soak_phase: full cores on cpu, half on
@@ -192,23 +176,14 @@ func soakPhase(ctx context.Context, bin string, workers, bytesPerWorker int, tem
 		"--timeout", stressNGTimeoutArg(durationS),
 	}
 	start := time.Now()
-	rc, stderr, _ := runStressNG(ctx, cmd, dryRun)
+	rc, bogo, diag := runAndParse(ctx, cmd, dryRun)
 	end := time.Now()
-	return PhaseRecord{
-		Name:       "soak",
-		StartedAt:  isoUTC(start),
-		FinishedAt: isoUTC(end),
-		DurationS:  end.Sub(start).Seconds(),
-		Params: map[string]interface{}{
-			"cpu_workers":      cpuW,
-			"vm_workers":       vmW,
-			"io_workers":       ioW,
-			"bytes_per_worker": bytesPerWorker,
-			"rc":               rc,
-		},
-		StressNGCmd: cmd,
-		BogoOps:     parseBogoOps(stderr),
-	}
+	return buildPhaseRecord("soak", cmd, map[string]interface{}{
+		"cpu_workers":      cpuW,
+		"vm_workers":       vmW,
+		"io_workers":       ioW,
+		"bytes_per_worker": bytesPerWorker,
+	}, start, end, rc, bogo, diag)
 }
 
 // rampLevels computes the worker-count series for the ramp phase: linear
@@ -265,9 +240,9 @@ func rampPhase(ctx context.Context, bin string, maxWorkers, steps int, stepDurat
 			"--timeout", stressNGTimeoutArg(stepDurationS),
 		}
 		s := time.Now()
-		rc, stderr, _ := runStressNG(ctx, cmd, dryRun)
+		rc, bogo, _ := runAndParse(ctx, cmd, dryRun)
 		e := time.Now()
-		for k, v := range parseBogoOps(stderr) {
+		for k, v := range bogo {
 			agg := aggregate[k]
 			agg.BogoOps += v.BogoOps
 			agg.WallS += v.WallS
