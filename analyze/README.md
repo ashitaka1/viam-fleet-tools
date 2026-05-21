@@ -44,13 +44,29 @@ one machine, segmented into named phases. Each run produces three files in
 its own directory:
 
 ```
-runs/<machine>/<run-start>_<label>/
-  timeline.json   # phase windows + run metadata (hand-authored or generated)
+runs/<machine>/<run-start>_<slug>/
+  timeline.json   # phase windows + label + run metadata (hand-authored or generated)
   data.json       # raw workload-sensor rows for the run window (fetch.py output)
   graph.png       # per-core CPU% + temperature time-series (graph.py output)
 ```
 
 `runs/` is gitignored — these artifacts stay on the operator workstation.
+
+### Labels
+
+Every run needs a `label` in `timeline.json` — a free-form human-readable
+string identifying what made *this* run distinct (the experimental
+condition, the workload variant, etc.). Examples:
+
+- `"IPC - open air"`
+- `"IPC - enclosed"`
+- `"new heatsink, ambient 22°C"`
+- `"baseline – default config"`
+
+Labels show up in graph titles and console output, and (once `compare.py`
+lands) drive comparison-table column headers. The dir-name suffix is a
+slug of the label — lowercased, alphanumeric + hyphens — but the rich
+human label lives only in the timeline.
 
 ### Step 1 — write `timeline.json`
 
@@ -59,11 +75,13 @@ phase windows + metadata into the schema below, then save to the run
 directory. (A direct JSON export from the sanding-history app is planned
 upstream; once it lands, this step gets automated.)
 
-Schema (only `started_at`, `finished_at`, and `phases[]` are required):
+Schema (only `started_at`, `finished_at`, and `phases[]` are strictly
+required; include `label` so comparisons and titles make sense):
 
 ```json
 {
   "machine": "viam-lab-sanding-25-1",
+  "label": "IPC - open air",
   "part_id": "3bbcbb9c-dbc3-4005-bf2f-b9b934a50e63",
   "component_name": "workload-sensor",
   "started_at": "2026-05-13T21:31:35Z",

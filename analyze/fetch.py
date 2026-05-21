@@ -153,8 +153,10 @@ async def main_async(args: argparse.Namespace) -> int:
     component_name = resolve_component_name(args.component_name, timeline)
     started_at = parse_iso(timeline["started_at"])
     finished_at = parse_iso(timeline["finished_at"])
+    label = timeline.get("label", "(unlabeled)")
 
     print(
+        f"label={label}\n"
         f"part_id={part_id} component={component_name}\n"
         f"window: {started_at.isoformat()} → {finished_at.isoformat()}",
         file=sys.stderr,

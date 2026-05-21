@@ -60,8 +60,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--time-field", default="time_received",
                    choices=["time_received", "time_requested"],
                    help="Which timestamp to plot against. Default: time_received")
-    p.add_argument("--out", type=Path, default=Path("workload-graph.png"),
-                   help="Output PNG path. Default: workload-graph.png")
+    p.add_argument("--out", type=Path, default=None,
+                   help="Output PNG path. Default: graph.png alongside the timeline.")
     return p.parse_args()
 
 
@@ -258,9 +258,14 @@ def render(
     *,
     out: Path,
     title_suffix: str,
+    label: str | None = None,
 ):
     fig, (ax_cpu, ax_temp) = plt.subplots(2, 1, figsize=(14, 8), sharex=True)
-    fig.suptitle(f"workload-sensor • {title_suffix}", fontsize=12)
+    title_parts = ["workload-sensor"]
+    if label:
+        title_parts.append(label)
+    title_parts.append(title_suffix)
+    fig.suptitle(" • ".join(title_parts), fontsize=12)
 
     _plot_panel(ax_cpu, cpu_df, ylabel="CPU %", color_label="core")
     _plot_panel(ax_temp, temp_df, ylabel="°C", color_label="sensor")
@@ -280,6 +285,7 @@ async def main_async(args: argparse.Namespace) -> int:
     if not args.timeline.exists():
         raise SystemExit(f"timeline not found: {args.timeline}")
 
+    out_path = args.out or args.timeline.parent / "graph.png"
     started_at, finished_at, phases = load_timeline(args.timeline)
     timeline_raw = json.loads(args.timeline.read_text())
     component_name = (
@@ -287,12 +293,14 @@ async def main_async(args: argparse.Namespace) -> int:
         or timeline_raw.get("component_name")
         or "workload-sensor"
     )
+    label = timeline_raw.get("label", "(unlabeled)")
 
     data_path = args.timeline.parent / "data.json"
     rows: list[dict]
     if data_path.exists():
         rows = json.loads(data_path.read_text())
         print(
+            f"label={label}\n"
             f"using cached {data_path} ({len(rows)} rows)\n"
             f"window: {started_at.isoformat()} → {finished_at.isoformat()} ({len(phases)} phases)",
             file=sys.stderr,
@@ -309,6 +317,7 @@ async def main_async(args: argparse.Namespace) -> int:
         part_id = timeline_raw.get("part_id", env_part_id)
 
         print(
+            f"label={label}\n"
             f"no cached data; fetching live\n"
             f"part_id={part_id} component={component_name}\n"
             f"window: {started_at.isoformat()} → {finished_at.isoformat()} ({len(phases)} phases)",
@@ -344,8 +353,9 @@ async def main_async(args: argparse.Namespace) -> int:
 
     render(
         cpu_b, temp_b, phases,
-        out=args.out,
+        out=out_path,
         title_suffix=f"{args.bucket} {args.agg} buckets",
+        label=timeline_raw.get("label"),
     )
     return 0
 
