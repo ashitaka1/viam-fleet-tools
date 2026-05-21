@@ -54,8 +54,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--agg", default="max",
                    choices=["max", "mean", "min", "median"],
                    help="Aggregator within each bucket. Default: max")
-    p.add_argument("--component-name", default="workload-monitor",
-                   help="Resource name of the workload sensor in the machine config")
+    p.add_argument("--component-name", default=None,
+                   help="Resource name of the workload sensor in the machine config. "
+                        "Defaults to 'component_name' in timeline.json, else 'workload-sensor'.")
     p.add_argument("--time-field", default="time_received",
                    choices=["time_received", "time_requested"],
                    help="Which timestamp to plot against. Default: time_received")
@@ -132,21 +133,38 @@ async def fetch_readings(
     return rows
 
 
+def tabular_data_to_dict(row) -> dict:
+    """Serialize a live `TabularData` instance into the on-disk JSON shape
+    used by fetch.py — keeps live-fetch and cached-fetch paths uniform."""
+    return {
+        "time_received": row.time_received.isoformat(),
+        "time_requested": row.time_requested.isoformat() if row.time_requested else None,
+        "data": row.data,
+    }
+
+
 def rows_to_frames(rows: list, time_field: str) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Pivot reading records into (cpu_pct_df, temp_df).
 
-    Each frame is indexed by the chosen time field (tz-aware UTC); columns are
-    the per-core keys from the readings (e.g. "0".."31" for Intel coretemp,
-    "Tdie"/"Tccd1" for AMD k10temp).
+    Operates on the on-disk dict shape (`{time_received, time_requested,
+    data}` with timestamps as ISO strings) — both fetch.py's data.json and
+    a live fetch converted via `tabular_data_to_dict` feed the same path.
+
+    Each frame is indexed by the chosen time field (tz-aware UTC); columns
+    are the per-core keys from the readings (e.g. "0".."31" for Intel
+    coretemp, "Tdie"/"Tccd1" for AMD k10temp).
     """
     cpu_records: list[dict] = []
     temp_records: list[dict] = []
 
     for row in rows:
-        ts: datetime = getattr(row, time_field)
+        ts_val = row.get(time_field)
+        if not ts_val:
+            continue
+        ts = datetime.fromisoformat(ts_val.replace("Z", "+00:00"))
         if ts.tzinfo is None:
             ts = ts.replace(tzinfo=timezone.utc)
-        readings = row.data.get("readings") or {}
+        readings = (row.get("data") or {}).get("readings") or {}
         per_cpu = readings.get("cpu_pct_per_core") or {}
         per_temp = readings.get("cpu_temp_per_core_c") or {}
         if per_cpu:
@@ -262,33 +280,52 @@ async def main_async(args: argparse.Namespace) -> int:
     if not args.timeline.exists():
         raise SystemExit(f"timeline not found: {args.timeline}")
 
-    auth_hint = (
-        "create one at app.viam.com (Organization → API keys), then export "
-        "VIAM_API_KEY, VIAM_API_KEY_ID, and VIAM_PART_ID. "
-        "note: `viam login` (browser flow) is not the same as an SDK API key."
-    )
-    require_env("VIAM_API_KEY", hint=auth_hint)
-    require_env("VIAM_API_KEY_ID", hint=auth_hint)
-    part_id = require_env("VIAM_PART_ID", hint=auth_hint)
-
     started_at, finished_at, phases = load_timeline(args.timeline)
-
-    print(
-        f"part_id={part_id}\n"
-        f"window: {started_at.isoformat()} → {finished_at.isoformat()} ({len(phases)} phases)",
-        file=sys.stderr,
+    timeline_raw = json.loads(args.timeline.read_text())
+    component_name = (
+        args.component_name
+        or timeline_raw.get("component_name")
+        or "workload-sensor"
     )
 
-    async with await ViamClient.create_from_env_vars() as client:
-        rows = await fetch_readings(
-            client,
-            part_id=part_id,
-            component_name=args.component_name,
-            started_at=started_at,
-            finished_at=finished_at,
+    data_path = args.timeline.parent / "data.json"
+    rows: list[dict]
+    if data_path.exists():
+        rows = json.loads(data_path.read_text())
+        print(
+            f"using cached {data_path} ({len(rows)} rows)\n"
+            f"window: {started_at.isoformat()} → {finished_at.isoformat()} ({len(phases)} phases)",
+            file=sys.stderr,
         )
+    else:
+        auth_hint = (
+            "create one at app.viam.com (Organization → API keys), then export "
+            "VIAM_API_KEY, VIAM_API_KEY_ID, and VIAM_PART_ID. "
+            "note: `viam login` (browser flow) is not the same as an SDK API key."
+        )
+        require_env("VIAM_API_KEY", hint=auth_hint)
+        require_env("VIAM_API_KEY_ID", hint=auth_hint)
+        env_part_id = require_env("VIAM_PART_ID", hint=auth_hint)
+        part_id = timeline_raw.get("part_id", env_part_id)
 
-    print(f"fetched {len(rows)} readings", file=sys.stderr)
+        print(
+            f"no cached data; fetching live\n"
+            f"part_id={part_id} component={component_name}\n"
+            f"window: {started_at.isoformat()} → {finished_at.isoformat()} ({len(phases)} phases)",
+            file=sys.stderr,
+        )
+        async with await ViamClient.create_from_env_vars() as client:
+            raw_rows = await fetch_readings(
+                client,
+                part_id=part_id,
+                component_name=component_name,
+                started_at=started_at,
+                finished_at=finished_at,
+            )
+        rows = [tabular_data_to_dict(r) for r in raw_rows]
+        data_path.write_text(json.dumps(rows))
+        print(f"fetched {len(rows)} readings, cached → {data_path}", file=sys.stderr)
+
     if not rows:
         raise SystemExit(
             "no readings in run window — wrong part_id, wrong component name, "

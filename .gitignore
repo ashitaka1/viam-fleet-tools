@@ -44,3 +44,6 @@ bin
 # Viam reload files
 .VIAM_RELOAD_ARCHIVE.tar.gz
 reload-*/
+
+# Per-run analysis artifacts (timeline + fetched data + rendered graphs)
+runs/
