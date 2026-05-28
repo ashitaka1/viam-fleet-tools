@@ -149,6 +149,30 @@ both panels with names labeled along the top.
 | `--time-field` | `time_received` | or `time_requested` for sensor wall-clock |
 | `--out` | `graph.png` alongside timeline | output PNG path |
 
+## compare.py — N-way comparison across runs
+
+```bash
+analyze/compare.py runs/<machine>/<run-A> runs/<machine>/<run-B> runs/<machine>/<run-C>
+analyze/compare.py runs/.../A runs/.../B --md runs/compare.md --png runs/compare.png
+```
+
+Reads each run's `timeline.json` + `data.json`, produces a markdown table
+(overview + Executing-only distributions for cpu_pct_avg, cpu_temp_max_c,
+pkg_watts, mem_used_mb) and a stacked-panel PNG of those signals across
+runs. X-axis on the PNG is cumulative-executing-minutes with stops
+omitted, so multi-Executing runs (operator interruptions) line up
+comparably with single-Executing runs.
+
+| Flag | Default | Notes |
+|------|---------|-------|
+| (positional) | — | one or more run directories |
+| `--md` | stdout | markdown output path |
+| `--png` | `compare.png` (CWD) | side-by-side plot path |
+
+Today's table reports raw distributions; per-second / per-meter
+normalization (to factor out commanded-workload differences across runs)
+is a planned refinement.
+
 ## Notes
 
 - The standalone stress-test orchestrator in `../stress-test/` writes
